@@ -56,3 +56,39 @@ This repository presents a fault-tolerant, scalable **AWS Three-Tier Architectur
 - Design Multi-AZ three-tier network and security architecture
 - Provision VPC, subnets, and security groups via Terraform
 - Deploy backend API and verify RDS Multi-AZ failover behavior
+
+## 6. Design Considerations & Future Improvements
+
+The architecture diagram shows the baseline design. The items below are planned refinements that extend it without changing the core three-tier structure.
+
+### Scaling for the Morning Surge
+
+Target-tracking on CPU reacts after load has already risen. Because the 7:30 AM surge is predictable, **scheduled scaling** can be added to bring capacity up shortly before the booking window opens, with target tracking remaining in place to handle anything beyond the forecast.
+
+### Preventing Double Booking
+
+RDS provides ACID-compliant storage, but correctness also depends on how the application uses it:
+
+- **Database constraints.** A unique constraint on location and time slot ensures the database rejects a second booking for the same slot, even if two requests arrive at the same moment.
+- **Transactions and row locking.** Booking logic should run inside a transaction, using row-level locking where needed.
+- **Optional SQS FIFO queue.** Booking requests can be placed on an SQS FIFO queue, using the time slot as the message group ID so that requests for the same slot are processed one at a time and in order. FIFO deduplication also prevents a retried or double-submitted request from being processed twice. The queue additionally buffers the morning surge, so workers write to RDS at a steady rate.
+
+The queue does not replace the database as the source of truth. Workers should be idempotent, and the unique constraint remains the final safeguard.
+
+**Trade-off:** a queue makes booking asynchronous. The API would need a way to report the outcome, such as a status endpoint or a notification, including the case where the slot has already been taken. It also adds a worker process and a dead-letter queue for failed messages.
+
+### Security Hardening
+
+The current design focuses on network isolation. Further layers could include:
+
+- Encryption at rest for the database
+- Secrets management for database credentials
+- A web application firewall in front of the edge tier
+- Centralized monitoring and logging
+
+### Operational Improvements
+
+- DNS and certificate management
+- Automated database backups
+- Caching or read replicas for read-heavy traffic
+- Confirming the RDS failover time through testing, since the under-60-seconds figure is a target to be validated during the failover verification step in the roadmap
